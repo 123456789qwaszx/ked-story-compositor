@@ -11,6 +11,30 @@ public sealed record StageRect(double X, double Y, double Width, double Height)
     public double Bottom => Y + Height;
 }
 
+/// <summary>캔버스(좌상 원점 · y 아래) 위의 점.</summary>
+public sealed record StagePoint(double X, double Y);
+
+/// <summary>
+/// 그림 하나의 네 모서리 — 로컬 순서(좌하 · 우하 · 좌상 · 우상)다. 반전되면 화면에서 좌우가 바뀐 채로 남는다.
+/// <see cref="Bounds"/>는 프리뷰가 그리는 축 정렬 경계다.
+/// </summary>
+public sealed record StageQuad(StagePoint BottomLeft, StagePoint BottomRight, StagePoint TopLeft, StagePoint TopRight)
+{
+    public static StageQuad Empty { get; } = new(new(0, 0), new(0, 0), new(0, 0), new(0, 0));
+
+    public StageRect Bounds
+    {
+        get
+        {
+            double minX = Math.Min(Math.Min(BottomLeft.X, BottomRight.X), Math.Min(TopLeft.X, TopRight.X));
+            double maxX = Math.Max(Math.Max(BottomLeft.X, BottomRight.X), Math.Max(TopLeft.X, TopRight.X));
+            double minY = Math.Min(Math.Min(BottomLeft.Y, BottomRight.Y), Math.Min(TopLeft.Y, TopRight.Y));
+            double maxY = Math.Max(Math.Max(BottomLeft.Y, BottomRight.Y), Math.Max(TopLeft.Y, TopRight.Y));
+            return new StageRect(minX, minY, maxX - minX, maxY - minY);
+        }
+    }
+}
+
 public sealed record StagePortraitPlacement(
     string SlotKey,
     MiniStageSlot Slot,
@@ -153,6 +177,102 @@ public static class StageSceneComposer
     }
 
     /// <summary>
+    /// 그리기 순서 = 슬롯 부착 (무대, 층 d, 깊이, 슬롯 키) 오름차순 (W27 · W30) — 먼 것이 먼저(뒤에) 그려진다.
+    /// 프리뷰와 연출 추출기의 오라클이 이 한 순서를 같이 쓴다 — 사본 금지.
+    /// </summary>
+    public static IOrderedEnumerable<T> OrderForDrawing<T>(
+        IEnumerable<T> items, Func<T, string> slotKeyOf, StageState core)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        ArgumentNullException.ThrowIfNull(slotKeyOf);
+        ArgumentNullException.ThrowIfNull(core);
+        return items
+            .OrderBy(item => core.TryGetAttachment(slotKeyOf(item), out SlotAttachment attachment)
+                ? attachment.StageKey
+                : StageRoles.MainStageKey, StringComparer.Ordinal)
+            .ThenBy(item => core.TryGetAttachment(slotKeyOf(item), out SlotAttachment attachment)
+                ? attachment.LayerDepth
+                : StageLayerLabels.Mid)
+            .ThenBy(item => DepthScaleOf(core, slotKeyOf(item)))
+            .ThenBy(slotKeyOf, StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// 슬롯의 초상 그림(<c>CharacterPortraitSprite_Image</c>)이 캔버스(좌상 원점 · y 아래)에 놓이는 네 모서리.
+    ///
+    /// 로컬 rect의 네 모서리(원점 = pivot)를 리그 트리로 루트 공간에 옮기고, 그 슬롯이 선 무대 · 층의 샷
+    /// (<see cref="ShotView"/>)을 씌운 뒤 캔버스로 바꾼다 — 런타임 무대 리그와 같은 식이다.
+    /// 모서리는 <b>로컬</b> 순서(좌하 · 우하 · 좌상 · 우상)로 둔다. 반전 · 회전이 있으면 화면에서의 순서가
+    /// 그대로 드러난다(축 정렬 경계 <see cref="StageQuad.Bounds"/>는 그것을 잃는다).
+    ///
+    /// 프리뷰(<see cref="PlaceCorePortraits"/>)와 연출 추출기의 오라클이 이 한 계산을 같이 쓴다 — 사본 금지.
+    /// 코어가 모르는 슬롯이거나 그림 노드가 없으면 false.
+    ///
+    /// <paramref name="spriteAspect"/>(폭 ÷ 높이)를 주면 rect가 아니라 <b>실제로 그려지는 그림</b>의 네 모서리다.
+    /// 런타임 초상 · 배경은 <c>Image.preserveAspect = true</c>로 그려지고(CharRigImageSizingPolicy), 높이 맞춤 rect는
+    /// 스트레치 앵커 때문에 그림보다 넓다 — Unity <c>Image.PreserveSpriteAspectRatio</c>와 같이 pivot 기준으로 줄인다.
+    /// </summary>
+    public static bool TryProjectSlotImage(
+        StageState core,
+        string slotKey,
+        double width,
+        double height,
+        LayerProfileCurve? layerProfile,
+        out StageQuad quad,
+        float? spriteAspect = null)
+    {
+        ArgumentNullException.ThrowIfNull(core);
+        string imageKey = StageState.NodeKeyOf(slotKey, "CharacterPortraitSprite_Image");
+        if (!core.HasSlot(slotKey) || !core.Nodes.Contains(imageKey))
+        {
+            quad = StageQuad.Empty;
+            return false;
+        }
+
+        LayerProfileCurve curve = layerProfile ?? LayerProfileCurve.Default;
+        RectNodeState imageState = core.Nodes.GetState(imageKey);
+        Vec2 size = core.Nodes.GetRectSize(imageKey);
+        ShotView view = ShotViewAt(core, core.GetAttachment(slotKey), curve);
+
+        StagePoint Project(float localX, float localY)
+        {
+            Vec3 root = core.Nodes.TransformPoint(imageKey, new Vec3(localX, localY, 0f));
+            Vec2 seen = view.Project(new Vec2(root.X, root.Y));
+            // 루트 공간(중앙 원점·y 위) → 캔버스(좌상 원점·y 아래).
+            return new StagePoint(width / 2 + seen.X, height / 2 - seen.Y);
+        }
+
+        float left = -imageState.Pivot.X * size.X;
+        float right = (1f - imageState.Pivot.X) * size.X;
+        float bottom = -imageState.Pivot.Y * size.Y;
+        float top = (1f - imageState.Pivot.Y) * size.Y;
+
+        if (spriteAspect is > 0f and var aspect && size.X > 0f && size.Y > 0f)
+        {
+            // Unity Image.PreserveSpriteAspectRatio — 남는 쪽을 pivot 비율로 나눠 줄인다.
+            if (aspect > size.X / size.Y)
+            {
+                float drawnHeight = size.X / aspect;
+                bottom += (size.Y - drawnHeight) * imageState.Pivot.Y;
+                top = bottom + drawnHeight;
+            }
+            else
+            {
+                float drawnWidth = size.Y * aspect;
+                left += (size.X - drawnWidth) * imageState.Pivot.X;
+                right = left + drawnWidth;
+            }
+        }
+
+        quad = new StageQuad(
+            Project(left, bottom),
+            Project(right, bottom),
+            Project(left, top),
+            Project(right, top));
+        return true;
+    }
+
+    /// <summary>
     /// 코어 확정 상태의 실제 좌표로 배치한다 (W25) — 균등 나열이 아니라 재현이다(H-3).
     ///
     /// rect는 <c>CharacterPortraitSprite_Image</c>의 pivot 기준 네 모서리를 리그 트리로
@@ -182,15 +302,8 @@ public static class StageSceneComposer
         // 가시성 판정은 뷰의 일이고, 여기는 자리 계산만 한다.
         // 같은 무대·레이어 안에서는 깊이(가까울수록 큰 DepthScale)가 앞이다 (W30) —
         // close로 당긴 캐릭터가 far 캐릭터에 가려지면 화면이 거짓말을 한다.
-        IEnumerable<KeyValuePair<string, MiniStageSlot>> drawOrdered = state.Slots
-            .OrderBy(entry => core.TryGetAttachment(entry.Key, out SlotAttachment attachment)
-                ? attachment.StageKey
-                : StageRoles.MainStageKey, StringComparer.Ordinal)
-            .ThenBy(entry => core.TryGetAttachment(entry.Key, out SlotAttachment attachment)
-                ? attachment.LayerDepth
-                : StageLayerLabels.Mid)
-            .ThenBy(entry => DepthScaleOf(core, entry.Key))
-            .ThenBy(entry => entry.Key, StringComparer.Ordinal);
+        IEnumerable<KeyValuePair<string, MiniStageSlot>> drawOrdered =
+            OrderForDrawing(state.Slots, entry => entry.Key, core);
 
         foreach ((string slotKey, MiniStageSlot slot) in drawOrdered)
         {
@@ -207,42 +320,9 @@ public static class StageSceneComposer
                 continue;
             }
 
-            RectNodeState imageState = core.Nodes.GetState(imageKey);
-            Vec2 size = core.Nodes.GetRectSize(imageKey);
-            ShotView view = ShotViewAt(core, core.GetAttachment(slotKey), curve);
-
-            // 로컬 rect의 네 모서리 (원점 = pivot). 회전·스케일이 섞여도 경계는 보존된다.
-            Span<Vec3> corners =
-            [
-                new Vec3(-imageState.Pivot.X * size.X, -imageState.Pivot.Y * size.Y, 0f),
-                new Vec3((1f - imageState.Pivot.X) * size.X, -imageState.Pivot.Y * size.Y, 0f),
-                new Vec3(-imageState.Pivot.X * size.X, (1f - imageState.Pivot.Y) * size.Y, 0f),
-                new Vec3((1f - imageState.Pivot.X) * size.X, (1f - imageState.Pivot.Y) * size.Y, 0f),
-            ];
-
-            double minX = double.MaxValue, minY = double.MaxValue;
-            double maxX = double.MinValue, maxY = double.MinValue;
-
-            foreach (Vec3 corner in corners)
-            {
-                Vec3 root = core.Nodes.TransformPoint(imageKey, corner);
-                Vec2 seen = view.Project(new Vec2(root.X, root.Y));
-
-                double viewX = seen.X;
-                double viewY = seen.Y;
-
-                minX = Math.Min(minX, viewX);
-                maxX = Math.Max(maxX, viewX);
-                minY = Math.Min(minY, viewY);
-                maxY = Math.Max(maxY, viewY);
-            }
-
-            // 루트 공간(중앙 원점·y 위) → 캔버스(좌상 원점·y 아래).
-            var rect = new StageRect(
-                width / 2 + minX,
-                height / 2 - maxY,
-                maxX - minX,
-                maxY - minY);
+            // 네 모서리의 투영은 TryProjectSlotImage 한 곳이 한다 — 연출 추출기의 오라클도 같은 계산을 부른다.
+            TryProjectSlotImage(core, slotKey, width, height, curve, out StageQuad quad);
+            StageRect rect = quad.Bounds;
 
             // 화자 강조는 보이는 초상의 것이다 — 숨김 슬롯의 윤곽에는 달지 않는다.
             bool isSpeaker = slot.Visible && speakerCharacterId is not null &&

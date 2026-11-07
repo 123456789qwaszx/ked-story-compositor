@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    연출 추출기(ked-staging-extractor)의 오라클 — "이 커맨드면 화면이 어떻게 되나"를 답한다.
+
+    무대 상태는 코어(StageReducer)가, 화면 투영은 프리뷰와 같은 StageSceneComposer.TryProjectSlotImage가
+    계산한다. 이 프로젝트는 그 둘을 JSON 줄로 열어 주기만 한다 — 수식을 새로 쓰지 않는다(사본 금지).
+    추출기는 파이썬이라 이 실행 파일을 띄워 두고 표준 입출력으로 묻는다(serve).
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Vn.StageOracle</RootNamespace>
+    <AssemblyName>ked-stage-oracle</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Vn.Authoring\Vn.Authoring.csproj" />
+  </ItemGroup>
+
+</Project>

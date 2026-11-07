@@ -349,8 +349,11 @@ public static class MiniStageFold
         return faceToken;
     }
 
-    /// <summary>CharacterMirrorModeParser 이식. 무인자·그 외 토큰은 전부 토글이다.</summary>
-    private static bool ResolveMirror(string? mode, bool current)
+    /// <summary>
+    /// CharacterMirrorModeParser 이식. 무인자·그 외 토큰은 전부 토글이다.
+    /// 코어가 아직 mirror를 접지 않아서 연출 추출기의 오라클(Vn.StageOracle)도 이 한 규칙을 부른다 — 사본 금지.
+    /// </summary>
+    public static bool ResolveMirror(string? mode, bool current)
     {
         return mode switch
         {
