@@ -107,12 +107,33 @@ public sealed class StageMotionPlan
     public StageState Evaluate(double elapsedSeconds)
     {
         StageState state = Final.Clone();
+        ApplyAt(state, elapsedSeconds);
+        return state;
+    }
+
+    /// <summary>
+    /// <paramref name="elapsedSeconds"/> 순간의 구간 값을 <paramref name="state"/>에 써 넣는다 — 노드와 카메라만.
+    /// <paramref name="startOf"/>를 주면 구간마다 시작이 다르다(런타임의 전경 대기 <c>pause</c> 뒤에 선 커맨드). 그때는
+    /// 아직 시작하지 않은 구간을 건드리지 않는다 — 그 자리는 <paramref name="state"/>가 가진 값(시작 전 상태)이 그대로 산다.
+    /// 주지 않으면 모든 구간이 라인 시작에서 함께 출발한다(<see cref="Evaluate"/>와 같다).
+    /// 연출 추출기의 오라클(Vn.StageOracle)이 줄 안의 시간 축을 낼 때 쓴다 — 보간 · 이징 · 튐은 이 한 곳이다(사본 금지).
+    /// </summary>
+    public void ApplyAt(StageState state, double elapsedSeconds, Func<MotionTween, double>? startOf = null)
+    {
+        ArgumentNullException.ThrowIfNull(state);
 
         foreach (MotionTween tween in Tweens)
         {
+            double start = startOf?.Invoke(tween) ?? 0;
+            if (startOf is not null && elapsedSeconds < start)
+            {
+                continue;
+            }
+
+            double local = elapsedSeconds - start;
             double progress = tween.DurationSeconds <= 0
                 ? 1
-                : Math.Clamp(elapsedSeconds / tween.DurationSeconds, 0, 1);
+                : Math.Clamp(local / tween.DurationSeconds, 0, 1);
             float shaped = Shape(tween, progress);
 
             if (tween.Shot is { } shot)
@@ -129,8 +150,6 @@ public sealed class StageMotionPlan
                 }
             }
         }
-
-        return state;
     }
 
     /// <summary>

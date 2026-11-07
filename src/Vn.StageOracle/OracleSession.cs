@@ -90,7 +90,7 @@ public sealed class OracleSession
 
 /// <summary>
 /// 접기 한 번 — 처음 상태에서 커맨드를 차례로 접고, 원하는 때 그 시점의 화면 스냅샷을 뜬다.
-/// 스냅샷은 정착 상태(트윈이 모두 끝난 뒤)다. 시간 축은 다루지 않는다.
+/// 스냅샷은 정착 상태(트윈이 모두 끝난 뒤)다. 줄 안의 시간 축은 <see cref="LineTimeline"/>이 이것을 복제해 낸다.
 /// </summary>
 public sealed class FoldRun
 {
@@ -109,6 +109,23 @@ public sealed class FoldRun
         _session = session;
         _state = StageReducer.CreateInitialState(session.Tuning);
     }
+
+    private FoldRun(FoldRun source)
+    {
+        _session = source._session;
+        _emotionBySlot = new Dictionary<string, string>(source._emotionBySlot, StringComparer.Ordinal);
+        _spriteBySlot = new Dictionary<string, string>(source._spriteBySlot, StringComparer.Ordinal);
+        _backgroundSlots = new HashSet<string>(source._backgroundSlots, StringComparer.Ordinal);
+        _mirrorBySlot = new Dictionary<string, bool>(source._mirrorBySlot, StringComparer.Ordinal);
+        _state = source._state.Clone();
+        _unhandledReported = source._unhandledReported;
+    }
+
+    /// <summary>지금까지 접은 것을 그대로 복제한다 — 줄 안의 여러 순간을 같은 출발점에서 뜰 때.</summary>
+    public FoldRun Clone() => new(this);
+
+    /// <summary>코어 상태를 제자리에서 고친다 — 시간 축이 트윈 중간값을 써 넣을 때만 쓴다.</summary>
+    public void Mutate(Action<StageState> change) => change(_state);
 
     public StageState State => _state;
 

@@ -17,7 +17,7 @@ namespace Vn.StageOracle;
 /// </code>
 ///
 /// serve는 표준 입력으로 JSON 요청을 한 줄에 하나씩 받고, 같은 순서로 한 줄에 하나씩 답한다.
-/// 요청: <c>{"id":1,"op":"ping"|"groups"|"foldYarn"|"fold", …}</c> — 형식은 docs/oracle-protocol.md(추출기 저장소).
+/// 요청: <c>{"id":1,"op":"ping"|"groups"|"foldYarn"|"fold"|"timeline"|"commands", …}</c> — 형식은 docs/oracle-protocol.md(추출기 저장소).
 /// </summary>
 public static class Program
 {
@@ -33,7 +33,7 @@ public static class Program
         WriteIndented = true,
     };
 
-    public const string ProtocolVersion = "1";
+    public const string ProtocolVersion = "2";
 
     public static int Main(string[] args)
     {
@@ -155,6 +155,42 @@ public static class Program
             {
                 JsonObject result = FoldLines(session, request["lines"]?.AsArray()
                     ?? throw new ArgumentException("lines가 없다."));
+                result["ok"] = true;
+                return result;
+            }
+
+            case "commands":
+            {
+                // 커맨드 카탈로그(컴포지터 기본 정의 — 런타임 등록 표와 교차 검증된 데이터): 이름 · 파라미터(순서 = 인자 자리).
+                // 추출기는 시간 · 이징 인자 자리를 여기서 찾는다(파서 표를 베끼지 않는다).
+                var commands = new JsonArray();
+                foreach (Vn.Authoring.Definition.PresentationCommandDefinition definition in
+                         Vn.Authoring.Definition.PresentationCommandCatalog.Default.Definitions)
+                {
+                    commands.Add(new JsonObject
+                    {
+                        ["id"] = definition.Id,
+                        ["name"] = definition.OutputCommandName,
+                        ["parameters"] = new JsonArray(definition.Parameters.Select(parameter => (JsonNode?)new JsonObject
+                        {
+                            ["name"] = parameter.Name,
+                            ["type"] = parameter.Type,
+                            ["required"] = parameter.Required,
+                            ["default"] = parameter.Default,
+                        }).ToArray()),
+                    });
+                }
+
+                return new JsonObject { ["ok"] = true, ["commands"] = commands };
+            }
+
+            case "timeline":
+            {
+                // 줄 하나의 시간 축 — lines를 처음 상태에서 접되 line번째 줄은 times(줄 머리부터 초)마다 스냅샷을 뜬다.
+                JsonArray lines = request["lines"]?.AsArray() ?? throw new ArgumentException("lines가 없다.");
+                int line = (int?)request["line"] ?? lines.Count - 1;
+                double[] times = request["times"]?.AsArray().Select(t => (double?)t ?? 0).ToArray() ?? [];
+                JsonObject result = LineTimeline.Build(session, lines, line, times);
                 result["ok"] = true;
                 return result;
             }
