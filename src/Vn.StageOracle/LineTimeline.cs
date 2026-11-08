@@ -17,12 +17,13 @@ namespace Vn.StageOracle;
 /// <item>노드 · 카메라 트윈(보간 · 이징 · 슬라이드 튐 · 뒤의 것이 이김): <see cref="StageMotionPlan"/> — 컴포지터 프리뷰와 같다.</item>
 /// <item>이징 함수: 코어 <see cref="EaseFunctions"/>(런타임과 등가 고정).</item>
 /// </list>
-/// 여기서 하는 일은 셋이다.
+/// 여기서 하는 일은 넷이다.
 /// <list type="number">
 /// <item><b>전경 대기</b>: 런타임은 줄의 커맨드를 줄 머리에서 함께 시작하되, 대기(<c>pause</c> · <c>&lt;&lt;Nfr&gt;&gt;</c>)만
 /// 뒤 커맨드를 그만큼 늦춘다(SequencePlayer). 커맨드마다 시작 시각을 매겨 <see cref="StageMotionPlan.ApplyAt"/>에 넘긴다.</item>
 /// <item><b>페이드</b>: 투명도는 노드 상태가 아니라서 계획에 실리지 않는다. 런타임 FadeCommandCharR처럼 제 시간 · OutCubic으로 흐른다.</item>
 /// <item><b>즉시 커맨드</b>(face · pose · mirror · bg_sprite · 0fr 배치)는 제 시작 시각에 바뀐다 — 그 시각까지의 커맨드만 접은 상태가 바탕이다.</item>
+/// <item><b>모션</b>: 폴드는 끝값만 접는다(MotionMath.TargetFor). 재생 중 값은 코어 <see cref="MotionMath.Compose"/>로 뜬다 — 호스트 샘플러와 같은 함수다.</item>
 /// </list>
 /// </summary>
 public static class LineTimeline
@@ -38,7 +39,11 @@ public static class LineTimeline
 
     private sealed record Step(
         int Index, string Name, string[] Args, double Start, double Seconds, string? Ease, bool Wait,
-        PresentationResultCommand? Parsed, List<(string Key, float From, float To)> Alphas);
+        PresentationResultCommand? Parsed, List<(string Key, float From, float To)> Alphas,
+        MotionPlayback? Motion = null);
+
+    /// <summary>모션 한 번 — 채널마다 노드 키와 시작값. 재생 중 값은 코어 <see cref="MotionMath.Compose"/>가 낸다.</summary>
+    private sealed record MotionPlayback(MotionClip Clip, MotionChannelMode Mode, (string NodeKey, Vec3 Start)[] Channels);
 
     public static JsonObject Build(OracleSession session, JsonArray lines, int lineIndex, IReadOnlyList<double> times)
     {
@@ -92,6 +97,9 @@ public static class LineTimeline
 
             var alphas = new List<(string, float, float)>();
             Dictionary<string, float>? before = FadeCommands.Contains(name) ? AlphaMap(stepping) : null;
+            MotionPlayback? motion = string.Equals(name, "motion", StringComparison.Ordinal)
+                ? MotionOf(session, stepping, args)
+                : null;
             stepping.Apply(name, args, $"line{lineIndex}");
             if (before is not null)
             {
@@ -111,7 +119,13 @@ public static class LineTimeline
                 ease = FadeEase.ToString();
             }
 
-            steps.Add(new Step(j, name, args, clock, seconds, ease, false, parsed, alphas));
+            if (motion is not null)
+            {
+                seconds = motion.Clip.Duration;
+                ease = null;
+            }
+
+            steps.Add(new Step(j, name, args, clock, seconds, ease, false, parsed, alphas, motion));
         }
 
         StageMotionPlan? plan = StageMotionPlan.Build(
@@ -155,6 +169,26 @@ public static class LineTimeline
                         state.SetAlpha(key, from + ((to - from) * shaped));
                     }
                 }
+
+                // 모션: 재생 중이면 채널 값을 코어 샘플러로(끝난 뒤는 접은 상태 그대로 — restore는 시작값, commit은 끝값).
+                foreach (Step step in steps)
+                {
+                    if (step.Motion is not { } motion || t < step.Start - 1e-9 || t - step.Start >= motion.Clip.Duration)
+                    {
+                        continue;
+                    }
+
+                    float local = (float)(t - step.Start);
+                    for (int c = 0; c < motion.Clip.Channels.Length; c++)
+                    {
+                        ref readonly MotionChannel channel = ref motion.Clip.Channels[c];
+                        (string nodeKey, Vec3 start) = motion.Channels[c];
+                        if (state.Nodes.Contains(nodeKey))
+                        {
+                            state.Apply(TargetAt(channel, nodeKey, MotionMath.Compose(channel, motion.Mode, start, local)));
+                        }
+                    }
+                }
             });
             JsonObject snapshot = run.Snapshot();
             snapshot["time"] = Math.Round(t, 4);
@@ -187,6 +221,38 @@ public static class LineTimeline
             ["snapshots"] = snapshots,
         };
     }
+
+    /// <summary>모션 커맨드(motion slot name mode=relative)를 재생 정보로 — 클립과 채널마다 시작값(접기 직전 상태).</summary>
+    private static MotionPlayback? MotionOf(OracleSession session, FoldRun run, string[] args)
+    {
+        if (args.Length < 2 || session.Tuning.Motions is null ||
+            !session.Tuning.Motions.TryGetValue(args[1], out MotionClip? clip) ||
+            !MotionModeToken.TryParse(args.Length > 2 ? args[2] : null, out MotionChannelMode mode) ||
+            !run.State.TryResolveSlot(args[0], out string slotKey))
+        {
+            return null;
+        }
+
+        var channels = new (string, Vec3)[clip.Channels.Length];
+        for (int i = 0; i < clip.Channels.Length; i++)
+        {
+            string nodeKey = StageState.NodeKeyOf(slotKey, clip.Channels[i].Node);
+            Vec3 start = run.State.Nodes.Contains(nodeKey)
+                ? MotionMath.StartOf(clip.Channels[i], run.State.Nodes.GetState(nodeKey))
+                : default;
+            channels[i] = (nodeKey, start);
+        }
+
+        return new MotionPlayback(clip, mode, channels);
+    }
+
+    /// <summary>채널 값 → 노드 목표. 종류 대응은 코어 <see cref="MotionMath.TargetFor"/>와 같다(위치 · 배율 · 회전).</summary>
+    private static NodeTarget TargetAt(in MotionChannel channel, string nodeKey, Vec3 value) => channel.Kind switch
+    {
+        MotionChannelKind.Position => NodeTarget.AnchoredPosition(nodeKey, value.XY),
+        MotionChannelKind.Scale => NodeTarget.LocalScaleXY(nodeKey, value.XY),
+        _ => NodeTarget.LocalEuler(nodeKey, value),
+    };
 
     private static PresentationResultCommand? Parse(PresentationCommandCatalog catalog, string name, string[] args, string id)
     {

@@ -10,7 +10,8 @@
 - 튜닝 읽기: `RuntimeTuningLibrary.Load`
 - mirror(코어 밖): `MiniStageFold.ResolveMirror`
 - 줄 안의 시간 축(`timeline`): 트윈은 `StageMotionPlan.ApplyAt`, 시간 · 이징 인자는 기본 카탈로그(`CommandText.Parse`),
-  이징 값은 코어 `EaseFunctions`. 여기서 하는 일은 대기(`pause` · `Nfr`)로 늦춰지는 시작 시각과 페이드 투명도뿐이다(`LineTimeline`).
+  이징 값은 코어 `EaseFunctions`, 모션 재생 중 값은 코어 `MotionMath.Compose`(호스트 샘플러와 같은 함수). 여기서 하는 일은
+  대기(`pause` · `Nfr`)로 늦춰지는 시작 시각, 페이드 투명도, 모션 채널을 노드에 얹는 것뿐이다(`LineTimeline`).
 
 ```powershell
 dotnet build src\Vn.StageOracle -c Release
