@@ -56,6 +56,8 @@ Yarn 편집기가 아니다. **편집기라기보다 컴파일러에 가깝다**
 | **`Vn.Cli`** | 0.3k | `Vn.Core`의 콘솔 진입점 | 골든 검증·자동화용 |
 | **`Ked.Presentation.Core`** | 5k | 무대 상태 계산 | **유니티 런타임에서 소스째 복사해 온 사본.** 고치지 않는다 |
 | **`Ked.Progression`** | 2.5k | 산출물을 소비자 규칙으로 다시 읽는 **검증 오라클** | 런타임 사본과 동기화되어야 한다 |
+| **`Vn.StageOracle`** | 0.8k | 연출 추출기(ked-staging-extractor)의 오라클 — 줄 묶음 · 접기 · 시간 축(JSON 줄 프로토콜) | 코어 · 컴포지터 투영을 그대로 쓴다 |
+| **`Vn.CatalogTool`** | 0.5k | 연출 추출기 P4 카탈로그 초안(draft.json) 고치기 창(Avalonia) | 고치기 연산은 `Vn.Authoring/Catalog`에 |
 
 참조 방향:
 

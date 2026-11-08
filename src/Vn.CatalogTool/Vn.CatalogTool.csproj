@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    카탈로그 툴 — 연출 추출기(ked-staging-extractor) P4의 카탈로그 초안(draft.json)을 사람이 고치는 창.
+    고치기 연산은 Vn.Authoring/Catalog/CatalogDraft(Avalonia를 모른다)에 있고, 여기는 그리기와 입력만 한다.
+    훑기(scan) · 카탈로그 만들기(catalog-build)는 추출기(파이썬, OpenCV)가 한다.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Vn.CatalogTool</RootNamespace>
+    <AssemblyName>ked-catalog-tool</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="Avalonia.Desktop" />
+    <PackageReference Include="Avalonia.Themes.Fluent" />
+    <PackageReference Include="Avalonia.Fonts.Inter" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Vn.Authoring\Vn.Authoring.csproj" />
+  </ItemGroup>
+</Project>
